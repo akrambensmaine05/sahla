@@ -31,6 +31,7 @@ h1,h2,h3{margin:0;line-height:1.1;text-wrap:balance}
 <style>
 .wrap{min-height:100vh;display:grid;place-items:start center;padding:24px 12px}
 .phone{width:min(420px,100%);background:var(--app);border-radius:32px;box-shadow:0 30px 60px -30px #0006,0 0 0 1px var(--line);overflow:hidden;display:flex;flex-direction:column;min-height:760px}
+body.live .roles,body.live #demoCard,body.live #verify{display:none}
 body.tg .wrap{padding:0}body.tg .phone{width:100%;border-radius:0;box-shadow:none;min-height:100vh}
 .top{background:var(--red);color:#fff;padding:18px 18px 14px}
 .brand{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
@@ -87,7 +88,7 @@ input,select{min-height:44px;border-radius:12px;border:1px solid var(--line);bac
 </style>
   <main id="view" aria-live="polite"></main>
   <div class="bar" id="bar" hidden><button class="primary" id="barBtn"></button></div>
-  <div class="card" style="margin:0 18px 18px;display:grid;gap:8px">
+  <div class="card" id="demoCard" style="margin:0 18px 18px;display:grid;gap:8px">
     <div class="row"><strong style="font-size:14px">Réglages de la démo</strong><button id="reset" style="min-height:36px;font-size:13px">Réinitialiser</button></div>
     <div class="note" id="trustInfo"></div>
   </div>
@@ -104,6 +105,9 @@ const RESTOS=[
  {id:'r5',name:'Pâtisserie Les Amandes',cat:'Gâteaux · Café',eta:'20–30 min',c:'#8a3a6b',menu:[['Boîte baklawa (6)',900],['Makrout (6)',500],['Café crème',150]]}
 ];
 const FEE_PRE=150,FEE_CASH=250,CASH_LIMIT=3000;
+// URL of the Sahla bot server (bot/server.js), e.g. 'https://sahla-bot.example.com'.
+// Empty = pure demo. Set + opened inside Telegram = real orders go to the Telegram group.
+const API='';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const da=n=>n.toLocaleString('fr-FR')+' DA';
@@ -114,6 +118,8 @@ try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
 const tg=window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initData?window.Telegram.WebApp:null;
+const LIVE=!!(tg&&API);
+if(LIVE)document.body.classList.add('live');
 if(tg){document.body.classList.add('tg');tg.ready();tg.expand();const u=tg.initDataUnsafe&&tg.initDataUnsafe.user;if(u)$('#hello').textContent='Salam '+u.first_name;}
 
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200);if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('success')};
@@ -132,7 +138,7 @@ if(tg)tg.MainButton.onClick(()=>barAction&&barAction());
 $('#barBtn').addEventListener('click',()=>barAction&&barAction());
 
 const STEPS=[['paid','Paiement confirmé'],['accepted','Restaurant prépare'],['ready','Prêt, en attente du livreur'],['picked','Livreur en route'],['delivered','Livré']];
-const ORDER_IDX=s=>({awaiting:-1,transfer:-1,paid:0,cash:0,accepted:1,ready:2,picked:3,delivered:4,noshow:3}[s]);
+const ORDER_IDX=s=>({cancelled:-1,awaiting:-1,transfer:-1,paid:0,cash:0,accepted:1,ready:2,picked:3,delivered:4,noshow:3}[s]);
 
 function render(){
   document.querySelectorAll('.roles button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.role===S.role));
@@ -191,13 +197,30 @@ function renderCheckout(v){
   upd();
 }
 
-function placeOrder(){
+const call=(path,body)=>fetch(API+path,{method:'POST',body:JSON.stringify({initData:tg.initData,...body})}).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'http '+r.status);return d});
+const ERR={cash_not_allowed:'Espèces non autorisées pour cette commande.',too_many_pending:'Trop de commandes en attente de paiement.'};
+let sending=false;
+async function placeOrder(){
+  if(LIVE){
+    if(sending)return;sending=true;
+    const r=resto(S.rid),L=cartLines();
+    try{
+      const d=await call('/order',{order:{cid:'c'+Date.now(),rid:S.rid,rname:r.name,pay:S.pay,addr:S.addr,phone:S.phone,lines:L.map(l=>({name:l.name,price:l.price,q:l.q}))}});
+      return finishOrder(d);
+    }catch(e){toast(ERR[e.message]||'Envoi impossible. Réessayez.')}finally{sending=false}
+    return;
+  }
+  finishOrder();
+}
+function finishOrder(d){
   const o={id:'C'+String(Date.now()).slice(-5),rid:S.rid,lines:cartLines(),sub:subtotal(),fee:fee(),pay:S.pay,addr:S.addr,phone:S.phone,status:S.pay==='cash'?'cash':'awaiting',ref:'SH-'+Math.floor(1000+Math.random()*9000)};
+  if(d){o.sid=d.sid;o.ref=d.ref;o.status=d.status}
   o.total=o.sub+o.fee;S.orders.unshift(o);S.track=o.id;S.cart={};
   S.screen=S.pay==='card'?'card':S.pay==='transfer'?'transfer':'track';
   if(S.pay==='cash')toast('Commande envoyée au restaurant');
   save();render();
 }
+const claim=o=>{o.status='transfer';if(o.sid)call('/claim',{sid:o.sid}).catch(()=>toast('Envoi impossible. Réessayez.'))};
 const cur=()=>S.orders.find(o=>o.id===S.track);
 
 function renderCard(v){
@@ -206,7 +229,9 @@ function renderCard(v){
   <div class="ref">${da(o.total)}</div><label>Numéro de carte<input value="6280 •••• •••• 4417" readonly></label>
   <div class="row" style="gap:8px"><label style="flex:1">Expiration<input value="08/28" readonly></label><label style="flex:1">Code<input value="•••" readonly></label></div></div>
   <p class="note">Dans la vraie app, cette étape ouvre la page de paiement Chargily. Le serveur confirme le paiement, jamais le téléphone.</p>`;
-  setBar('Confirmer le paiement',()=>{o.status='paid';S.prepaid++;S.screen='track';toast('Paiement confirmé');save();render()});
+  setBar('Confirmer le paiement',()=>{
+    if(LIVE){claim(o);S.screen='track';save();render();return}
+    o.status='paid';S.prepaid++;S.screen='track';toast('Paiement confirmé');save();render()});
 }
 
 function renderTransfer(v){
@@ -216,18 +241,18 @@ function renderTransfer(v){
   <div class="meta">Vers le compte de l'entreprise (exemple)</div><div><strong>RIP 007 99999 0000000000 00</strong></div>
   <div class="meta">Mettez cette référence en motif</div><div class="ref" style="color:var(--red2)">${o.ref}</div></div>
   <p class="note">Le restaurant ne commence qu'une fois le virement reçu. La commande est annulée sans frais si rien n'arrive en 15 minutes.</p>`;
-  setBar('J\'ai payé',()=>{o.status='transfer';S.screen='track';toast('Vérification du virement…');save();render()});
+  setBar('J\'ai payé',()=>{if(LIVE)claim(o);o.status='transfer';S.screen='track';toast('Vérification du virement…');save();render()});
 }
 
 function renderTrack(v){
   const o=cur();if(!o){S.screen='home';return render()}
   const r=resto(o.rid),k=ORDER_IDX(o.status);
-  const head=o.status==='awaiting'?'<span class="pill p-warn">En attente de paiement</span>':o.status==='transfer'?'<span class="pill p-warn">Virement en vérification</span>':o.status==='noshow'?'<span class="pill p-red">Client absent : commande refusée</span>':o.pay==='cash'?'<span class="pill p-warn">Espèces : '+da(o.total)+' à remettre</span>':'<span class="pill p-ok">Payé en ligne</span>';
+  const head=o.status==='cancelled'?'<span class="pill p-red">Commande annulée</span>':o.status==='awaiting'?'<span class="pill p-warn">En attente de paiement</span>':o.status==='transfer'?'<span class="pill p-warn">Virement en vérification</span>':o.status==='noshow'?'<span class="pill p-red">Client absent : commande refusée</span>':o.pay==='cash'?'<span class="pill p-warn">Espèces : '+da(o.total)+' à remettre</span>':'<span class="pill p-ok">Payé en ligne</span>';
   v.innerHTML=`<button class="back" id="bk">← Accueil</button><div class="row"><h2 style="font-size:22px">Commande ${o.id}</h2>${head}</div>
   <div class="meta">${esc(r.name)} · ${esc(o.addr)}</div>
   <div class="card"><ol class="steps">${STEPS.map((s,i)=>`<li class="${i<k?'done':i===k?'now':''}">${i===0&&o.pay==='cash'?'Commande en espèces acceptée':s[1]}</li>`).join('')}</ol></div>
   ${o.status==='transfer'?'<button id="verify">Démo : simuler la réception du virement</button>':''}
-  <p class="note">Passez en vue Restaurant puis Livreur pour faire avancer la commande.</p>`;
+  ${LIVE?'<p class="note">Vous recevez un message du bot à chaque étape.</p>':'<p class="note">Passez en vue Restaurant puis Livreur pour faire avancer la commande.</p>'}`;
   $('#bk').onclick=()=>{S.screen='home';save();render()};
   const vb=$('#verify');if(vb)vb.onclick=()=>{o.status='paid';S.prepaid++;toast('Virement reçu, commande envoyée');save();render()};
   setBar(null);
@@ -256,6 +281,13 @@ function renderCourier(v){
   setBar(null);
 }
 
+if(LIVE)setInterval(async()=>{
+  try{const d=await call('/status',{});let ch=false;
+    for(const s of d.orders){const o=S.orders.find(x=>x.sid===s.sid);if(!o)continue;
+      if(s.status==='awaiting'&&o.status==='transfer')continue; // client said "paid", staff still checking
+      if(o.status!==s.status){o.status=s.status;ch=true;if(s.status==='delivered'&&o.pay!=='cash')S.prepaid++;if(s.status==='noshow')S.blocked=true}}
+    if(ch){save();render()}}catch(e){}
+},6000);
 document.querySelectorAll('.roles button').forEach(b=>b.addEventListener('click',()=>{S.role=b.dataset.role;save();render()}));
 $('#reset').addEventListener('click',()=>{S=fresh();save();render();toast('Démo réinitialisée')});
 render();
