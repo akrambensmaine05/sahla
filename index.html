@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prototype livraison Telegram</title>
+<meta name="claude:search" content="Interactive prototype of a food delivery app built as a Telegram Mini App. Switch between the customer, restaurant and courier views to follow an order from menu to doorstep, with prepaid card, transfer or limited cash payment. Looks like a phone app with a red header, menu cards and an order tracker, similar to Uber Eats.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<!-- In Telegram this script gives access to the Mini App API. It is blocked in the preview and the page works without it. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+/* VOICE: a shipped phone app, quick and friendly, street-food energy
+   IDEA: the paper order ticket that travels from customer to kitchen to courier
+   PICTURE: the app itself, in a phone frame on wide screens, full width in Telegram
+   COLOUR and TYPE: harissa red header, charcoal ink, saffron accent; Rubik
+   LAYOUT: role switch on top, one screen at a time, sticky action bar at the bottom */
+:root{color-scheme:light dark;--bg:light-dark(#f3efe9,#0f0d0c);--app:light-dark(#ffffff,#1a1715);--card:light-dark(#f7f4f0,#25211e);--ink:light-dark(#1d1b19,#f3eee8);--mute:light-dark(#6d665f,#a59d94);--line:light-dark(#e6e0d8,#36302b);--red:#d93a1f;--red2:light-dark(#b52c14,#ff6a4d);--sun:#ffc233;--ok:light-dark(#1f7a4d,#5fd39a);--warn:light-dark(#a35c00,#ffb347)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Rubik,system-ui,sans-serif;overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--card)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+.primary{background:var(--red);color:#fff;font-weight:500}.primary:disabled{opacity:.45;cursor:not-allowed}
+h1,h2,h3{margin:0;line-height:1.1;text-wrap:balance}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{min-height:100vh;display:grid;place-items:start center;padding:24px 12px}
+.phone{width:min(420px,100%);background:var(--app);border-radius:32px;box-shadow:0 30px 60px -30px #0006,0 0 0 1px var(--line);overflow:hidden;display:flex;flex-direction:column;min-height:760px}
+body.tg .wrap{padding:0}body.tg .phone{width:100%;border-radius:0;box-shadow:none;min-height:100vh}
+.top{background:var(--red);color:#fff;padding:18px 18px 14px}
+.brand{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.brand h1{font-size:24px}.brand small{opacity:.85;font-size:13px}
+.roles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:14px;background:#0002;padding:4px;border-radius:14px}
+.roles button{background:transparent;color:#fff;min-height:40px;font-size:14px}
+.roles button[aria-pressed=true]{background:#fff;color:var(--red);font-weight:700}
+.sample{font-size:13px;color:var(--mute);padding:8px 18px;border-bottom:1px solid var(--line)}
+main{flex:1;padding:16px 18px 100px;display:flex;flex-direction:column;gap:14px}
+.bar{position:sticky;bottom:0;padding:12px 18px 18px;background:linear-gradient(transparent,var(--app) 30%)}
+.bar button{width:100%;min-height:52px;font-size:17px}
+</style>
+<div class="wrap"><div class="phone">
+  <header class="top">
+    <div class="brand"><h1>Sahla</h1><small id="hello">nom provisoire · prototype</small></div>
+    <div class="roles" role="group" aria-label="Vue">
+      <button data-role="client" aria-pressed="true">Client</button>
+      <button data-role="resto" aria-pressed="false">Restaurant</button>
+      <button data-role="courier" aria-pressed="false">Livreur</button>
+    </div>
+  </header>
+  <div class="sample">Restaurants, plats et prix d'exemple. Aucun vrai paiement.</div>
+<style>
+.card{background:var(--card);border-radius:16px;padding:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.resto{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;text-align:left;padding:12px;min-height:80px}
+.logo{width:56px;height:56px;border-radius:14px;display:grid;place-items:center;font-weight:700;font-size:20px;color:#fff}
+.meta{font-size:13px;color:var(--mute)}
+.price{white-space:nowrap;font-weight:500}
+.qty{display:flex;align-items:center;gap:8px}.qty button{min-width:40px;min-height:40px;padding:0;font-size:20px;background:var(--app);border:1px solid var(--line)}
+.pill{display:inline-block;font-size:12px;font-weight:500;padding:3px 9px;border-radius:99px;white-space:nowrap}
+.p-ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.p-warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.p-red{background:color-mix(in srgb,var(--red2) 16%,transparent);color:var(--red2)}
+.back{background:none;padding:0;min-height:36px;color:var(--red2);font-weight:500;align-self:flex-start}
+.pay{display:grid;grid-template-columns:24px 1fr;gap:10px;align-items:start;text-align:left;padding:14px;border:2px solid var(--line);background:var(--app);height:auto}
+.pay[aria-checked=true]{border-color:var(--red)}.pay:disabled{opacity:.55;cursor:not-allowed}
+.dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--line);margin-top:2px}.pay[aria-checked=true] .dot{border:6px solid var(--red)}
+label{font-size:14px;color:var(--mute);display:grid;gap:4px}
+input,select{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--app);padding:0 12px;font-size:16px}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.steps li{display:grid;grid-template-columns:24px 1fr;gap:12px;padding-bottom:16px;position:relative;color:var(--mute)}
+.steps li::before{content:"";width:14px;height:14px;border-radius:50%;background:var(--line);margin:4px}
+.steps li:not(:last-child)::after{content:"";position:absolute;left:10px;top:22px;bottom:0;width:2px;background:var(--line)}
+.steps li.done{color:var(--ink)}.steps li.done::before{background:var(--ok)}
+.steps li.now{color:var(--ink);font-weight:500}.steps li.now::before{background:var(--sun);box-shadow:0 0 0 4px color-mix(in srgb,var(--sun) 35%,transparent)}
+.note{font-size:14px;color:var(--mute)}
+.banner{background:var(--sun);color:#1d1b19;border-radius:14px;padding:12px 14px;font-size:14px;font-weight:500}
+.ref{font-size:24px;font-weight:700;letter-spacing:.04em}
+.empty{text-align:center;color:var(--mute);padding:40px 12px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}.acts button{flex:1 1 auto}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--app);padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.on{opacity:1}
+</style>
+  <main id="view" aria-live="polite"></main>
+  <div class="bar" id="bar" hidden><button class="primary" id="barBtn"></button></div>
+  <div class="card" style="margin:0 18px 18px;display:grid;gap:8px">
+    <div class="row"><strong style="font-size:14px">Réglages de la démo</strong><button id="reset" style="min-height:36px;font-size:13px">Réinitialiser</button></div>
+    <div class="note" id="trustInfo"></div>
+  </div>
+</div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+const RESTOS=[
+ {id:'r1',name:'Pizzeria El Bahdja',cat:'Pizza · Tacos',eta:'25–35 min',c:'#d93a1f',menu:[['Pizza margherita',700],['Pizza 4 fromages',1100],['Tacos poulet',650],['Canette',120]]},
+ {id:'r2',name:'Chawarma Ennour',cat:'Chawarma · Sandwichs',eta:'15–25 min',c:'#1f7a4d',menu:[['Chawarma poulet',450],['Chawarma viande',600],['Assiette mixte',1200],['Jus d\'orange',200]]},
+ {id:'r3',name:'Grill Dar Djeddi',cat:'Grillades · Plats',eta:'30–40 min',c:'#7a4b1f',menu:[['Brochettes merguez',900],['Côtelettes agneau',1600],['Chorba',350],['Salade variée',300]]},
+ {id:'r4',name:'Karantika Lina',cat:'Street food',eta:'10–20 min',c:'#b8860b',menu:[['Karantika',150],['Karantika œuf',250],['Garantita sandwich',300]]},
+ {id:'r5',name:'Pâtisserie Les Amandes',cat:'Gâteaux · Café',eta:'20–30 min',c:'#8a3a6b',menu:[['Boîte baklawa (6)',900],['Makrout (6)',500],['Café crème',150]]}
+];
+const FEE_PRE=150,FEE_CASH=250,CASH_LIMIT=3000;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const da=n=>n.toLocaleString('fr-FR')+' DA';
+const KEY='sahla-proto-v1';
+let S;
+const fresh=()=>({role:'client',screen:'home',rid:null,cart:{},pay:'card',addr:'',phone:'',orders:[],prepaid:0,blocked:false});
+try{S=JSON.parse(localStorage.getItem(KEY))||fresh()}catch(e){S=fresh()}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+const tg=window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initData?window.Telegram.WebApp:null;
+if(tg){document.body.classList.add('tg');tg.ready();tg.expand();const u=tg.initDataUnsafe&&tg.initDataUnsafe.user;if(u)$('#hello').textContent='Salam '+u.first_name;}
+
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200);if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred('success')};
+const resto=id=>RESTOS.find(r=>r.id===id);
+const cartLines=()=>{const r=resto(S.rid);if(!r)return[];return r.menu.map((m,i)=>({i,name:m[0],price:m[1],q:S.cart[i]||0})).filter(l=>l.q)};
+const subtotal=()=>cartLines().reduce((a,l)=>a+l.q*l.price,0);
+const cashOk=()=>!S.blocked&&S.prepaid>=1&&subtotal()<=CASH_LIMIT;
+const cashWhy=()=>S.blocked?'Bloqué après une commande refusée.':S.prepaid<1?'Disponible après votre première commande payée en ligne.':subtotal()>CASH_LIMIT?'Limite espèces : '+da(CASH_LIMIT)+'.':'';
+const fee=()=>S.pay==='cash'?FEE_CASH:FEE_PRE;
+
+let barAction=null;
+const setBar=(label,fn,disabled)=>{barAction=fn;
+  if(tg){const b=tg.MainButton;$('#bar').hidden=true;if(!fn){b.hide();return}b.setText(label);disabled?b.disable():b.enable();b.show();return}
+  $('#bar').hidden=!fn;const btn=$('#barBtn');btn.textContent=label||'';btn.disabled=!!disabled};
+if(tg)tg.MainButton.onClick(()=>barAction&&barAction());
+$('#barBtn').addEventListener('click',()=>barAction&&barAction());
+
+const STEPS=[['paid','Paiement confirmé'],['accepted','Restaurant prépare'],['ready','Prêt, en attente du livreur'],['picked','Livreur en route'],['delivered','Livré']];
+const ORDER_IDX=s=>({awaiting:-1,transfer:-1,paid:0,cash:0,accepted:1,ready:2,picked:3,delivered:4,noshow:3}[s]);
+
+function render(){
+  document.querySelectorAll('.roles button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.role===S.role));
+  $('#trustInfo').innerHTML='Client : '+S.prepaid+' commande(s) payée(s) en ligne · espèces '+(cashOk()||S.prepaid>=1&&!S.blocked?'<span class="pill p-ok">autorisées ≤ '+da(CASH_LIMIT)+'</span>':'<span class="pill p-warn">non autorisées</span>');
+  const v=$('#view');
+  if(S.role==='resto')return renderResto(v);
+  if(S.role==='courier')return renderCourier(v);
+  if(S.screen==='menu')return renderMenu(v);
+  if(S.screen==='checkout')return renderCheckout(v);
+  if(S.screen==='card')return renderCard(v);
+  if(S.screen==='transfer')return renderTransfer(v);
+  if(S.screen==='track')return renderTrack(v);
+  renderHome(v);
+}
+
+function renderHome(v){
+  const live=S.orders.filter(o=>!['delivered','noshow'].includes(o.status));
+  v.innerHTML=(live.length?`<button class="card row" id="goTrack" style="height:auto;text-align:left"><span><strong>Commande en cours</strong><br><span class="meta">${esc(resto(live[0].rid).name)}</span></span><span class="pill p-ok">Suivre</span></button>`:'')+
+  `<h2 style="font-size:22px">Restaurants près de vous</h2>`+
+  RESTOS.map(r=>`<button class="card resto" data-r="${r.id}"><span class="logo" style="background:${r.c}">${esc(r.name[0])}</span><span><strong>${esc(r.name)}</strong><br><span class="meta">${esc(r.cat)} · ${r.eta}</span></span><span class="pill p-ok">−100 DA payé en ligne</span></button>`).join('');
+  v.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{if(S.rid!==b.dataset.r)S.cart={};S.rid=b.dataset.r;S.screen='menu';save();render()});
+  const g=$('#goTrack');if(g)g.onclick=()=>{S.screen='track';S.track=live[0].id;save();render()};
+  setBar(null);
+}
+
+function renderMenu(v){
+  const r=resto(S.rid);
+  v.innerHTML=`<button class="back" id="bk">← Restaurants</button><div><h2 style="font-size:26px">${esc(r.name)}</h2><div class="meta">${esc(r.cat)} · ${r.eta}</div></div>`+
+  r.menu.map((m,i)=>`<div class="card row"><span><strong>${esc(m[0])}</strong><br><span class="price">${da(m[1])}</span></span><span class="qty"><button data-m="${i}" data-d="-1" aria-label="Retirer">−</button><span style="min-width:18px;text-align:center">${S.cart[i]||0}</span><button data-m="${i}" data-d="1" aria-label="Ajouter">+</button></span></div>`).join('');
+  $('#bk').onclick=()=>{S.screen='home';save();render()};
+  v.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{const i=b.dataset.m;S.cart[i]=Math.max(0,(S.cart[i]||0)+ +b.dataset.d);save();render()});
+  const n=cartLines().reduce((a,l)=>a+l.q,0);
+  setBar(n?`Voir le panier · ${n} article${n>1?'s':''} · ${da(subtotal())}`:'Ajoutez un plat',()=>{S.screen='checkout';if(S.pay==='cash'&&!cashOk())S.pay='card';save();render()},!n);
+}
+
+function renderCheckout(v){
+  if(S.pay==='cash'&&!cashOk())S.pay='card';
+  const sub=subtotal(),PAYS=[
+   ['card','Carte CIB ou Edahabia','Payé maintenant. Livraison '+da(FEE_PRE)+'.',true],
+   ['transfer','Virement BaridiMob ou appli bancaire','Payé maintenant avec un code de référence. Livraison '+da(FEE_PRE)+'.',true],
+   ['cash','Espèces à la livraison','Livraison '+da(FEE_CASH)+'. '+cashWhy(),cashOk()]];
+  v.innerHTML=`<button class="back" id="bk">← Menu</button><h2 style="font-size:22px">Votre commande</h2>
+  <div class="card" style="display:grid;gap:6px">${cartLines().map(l=>`<div class="row"><span>${l.q} × ${esc(l.name)}</span><span class="price">${da(l.q*l.price)}</span></div>`).join('')}
+  <div class="row meta"><span>Livraison</span><span class="price">${da(fee())}</span></div>
+  <div class="row" style="font-weight:700;border-top:1px solid var(--line);padding-top:6px"><span>Total</span><span class="price">${da(sub+fee())}</span></div></div>
+  <label>Adresse et point de repère<input id="addr" value="${esc(S.addr)}" placeholder="Ex. Cité 500 logements, bât. 12, près de la mosquée"></label>
+  <label>Téléphone<input id="phone" inputmode="tel" value="${esc(S.phone)}" placeholder="05 / 06 / 07 …"></label>
+  <h3 style="font-size:17px">Paiement</h3>
+  <div role="radiogroup" aria-label="Paiement" style="display:grid;gap:8px">${PAYS.map(p=>`<button class="pay" role="radio" aria-checked="${S.pay===p[0]}" data-p="${p[0]}" ${p[3]?'':'disabled'}><span class="dot"></span><span><strong>${p[1]}</strong><br><span class="meta">${esc(p[2])}</span></span></button>`).join('')}</div>`;
+  $('#bk').onclick=()=>{S.screen='menu';save();render()};
+  $('#addr').oninput=e=>{S.addr=e.target.value;save();upd()};
+  $('#phone').oninput=e=>{S.phone=e.target.value;save();upd()};
+  v.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{S.pay=b.dataset.p;save();render()});
+  const upd=()=>{const ok=S.addr.trim().length>3&&S.phone.replace(/\D/g,'').length>=9;
+    setBar(ok?(S.pay==='cash'?'Commander · '+da(sub+fee()):'Payer '+da(sub+fee())):'Adresse et téléphone requis',placeOrder,!ok)};
+  upd();
+}
+
+function placeOrder(){
+  const o={id:'C'+String(Date.now()).slice(-5),rid:S.rid,lines:cartLines(),sub:subtotal(),fee:fee(),pay:S.pay,addr:S.addr,phone:S.phone,status:S.pay==='cash'?'cash':'awaiting',ref:'SH-'+Math.floor(1000+Math.random()*9000)};
+  o.total=o.sub+o.fee;S.orders.unshift(o);S.track=o.id;S.cart={};
+  S.screen=S.pay==='card'?'card':S.pay==='transfer'?'transfer':'track';
+  if(S.pay==='cash')toast('Commande envoyée au restaurant');
+  save();render();
+}
+const cur=()=>S.orders.find(o=>o.id===S.track);
+
+function renderCard(v){
+  const o=cur();
+  v.innerHTML=`<div class="card" style="display:grid;gap:12px"><div class="meta">Page de paiement sécurisée (simulation Chargily Pay)</div>
+  <div class="ref">${da(o.total)}</div><label>Numéro de carte<input value="6280 •••• •••• 4417" readonly></label>
+  <div class="row" style="gap:8px"><label style="flex:1">Expiration<input value="08/28" readonly></label><label style="flex:1">Code<input value="•••" readonly></label></div></div>
+  <p class="note">Dans la vraie app, cette étape ouvre la page de paiement Chargily. Le serveur confirme le paiement, jamais le téléphone.</p>`;
+  setBar('Confirmer le paiement',()=>{o.status='paid';S.prepaid++;S.screen='track';toast('Paiement confirmé');save();render()});
+}
+
+function renderTransfer(v){
+  const o=cur();
+  v.innerHTML=`<h2 style="font-size:22px">Payez par virement</h2><div class="card" style="display:grid;gap:10px">
+  <div class="meta">Montant exact</div><div class="ref">${da(o.total)}</div>
+  <div class="meta">Vers le compte de l'entreprise (exemple)</div><div><strong>RIP 007 99999 0000000000 00</strong></div>
+  <div class="meta">Mettez cette référence en motif</div><div class="ref" style="color:var(--red2)">${o.ref}</div></div>
+  <p class="note">Le restaurant ne commence qu'une fois le virement reçu. La commande est annulée sans frais si rien n'arrive en 15 minutes.</p>`;
+  setBar('J\'ai payé',()=>{o.status='transfer';S.screen='track';toast('Vérification du virement…');save();render()});
+}
+
+function renderTrack(v){
+  const o=cur();if(!o){S.screen='home';return render()}
+  const r=resto(o.rid),k=ORDER_IDX(o.status);
+  const head=o.status==='awaiting'?'<span class="pill p-warn">En attente de paiement</span>':o.status==='transfer'?'<span class="pill p-warn">Virement en vérification</span>':o.status==='noshow'?'<span class="pill p-red">Client absent : commande refusée</span>':o.pay==='cash'?'<span class="pill p-warn">Espèces : '+da(o.total)+' à remettre</span>':'<span class="pill p-ok">Payé en ligne</span>';
+  v.innerHTML=`<button class="back" id="bk">← Accueil</button><div class="row"><h2 style="font-size:22px">Commande ${o.id}</h2>${head}</div>
+  <div class="meta">${esc(r.name)} · ${esc(o.addr)}</div>
+  <div class="card"><ol class="steps">${STEPS.map((s,i)=>`<li class="${i<k?'done':i===k?'now':''}">${i===0&&o.pay==='cash'?'Commande en espèces acceptée':s[1]}</li>`).join('')}</ol></div>
+  ${o.status==='transfer'?'<button id="verify">Démo : simuler la réception du virement</button>':''}
+  <p class="note">Passez en vue Restaurant puis Livreur pour faire avancer la commande.</p>`;
+  $('#bk').onclick=()=>{S.screen='home';save();render()};
+  const vb=$('#verify');if(vb)vb.onclick=()=>{o.status='paid';S.prepaid++;toast('Virement reçu, commande envoyée');save();render()};
+  setBar(null);
+}
+
+function renderResto(v){
+  const list=S.orders.filter(o=>['paid','cash','accepted'].includes(o.status));
+  v.innerHTML=`<h2 style="font-size:22px">Cuisine · nouvelles commandes</h2><div class="banner">Seules les commandes payées ou en espèces autorisées arrivent ici.</div>`+
+  (list.length?list.map(o=>`<div class="card" style="display:grid;gap:8px"><div class="row"><strong>${o.id} · ${esc(resto(o.rid).name)}</strong>${o.pay==='cash'?'<span class="pill p-warn">Espèces, client vérifié</span>':'<span class="pill p-ok">Payé</span>'}</div>
+  <div class="meta">${o.lines.map(l=>l.q+' × '+esc(l.name)).join(' · ')}</div><div class="row"><span>Vous recevez</span><span class="price">${da(Math.round(o.sub*.85))}</span></div>
+  <div class="acts">${o.status==='accepted'?`<button class="primary" data-a="ready" data-o="${o.id}">Commande prête</button>`:`<select data-prep="${o.id}" aria-label="Temps de préparation"><option>15 min</option><option selected>25 min</option><option>35 min</option></select><button class="primary" data-a="accepted" data-o="${o.id}">Accepter</button>`}</div></div>`).join(''):'<div class="empty">Aucune commande pour l\'instant.<br>Passez une commande en vue Client.</div>')+
+  `<p class="note">Montant après commission de 15 % (hypothèse), versé par la plateforme chaque semaine.</p>`;
+  v.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const o=S.orders.find(x=>x.id===b.dataset.o);o.status=b.dataset.a;toast(o.status==='ready'?'Livreur prévenu':'Commande acceptée');save();render()});
+  setBar(null);
+}
+
+function renderCourier(v){
+  const list=S.orders.filter(o=>['ready','picked'].includes(o.status));
+  v.innerHTML=`<h2 style="font-size:22px">Livraisons</h2><div class="banner">Vous n'avancez jamais d'argent : le restaurant est payé par la plateforme.</div>`+
+  (list.length?list.map(o=>`<div class="card" style="display:grid;gap:8px"><div class="row"><strong>${o.id}</strong><span class="price">Gain ${da(250)}</span></div>
+  <div class="meta">Récupérer : ${esc(resto(o.rid).name)}<br>Livrer : ${esc(o.addr)} · ${esc(o.phone)}</div>
+  ${o.pay==='cash'?`<div class="pill p-warn">Encaisser ${da(o.total)} à la livraison</div>`:'<div class="pill p-ok">Déjà payé, rien à encaisser</div>'}
+  <div class="acts">${o.status==='ready'?`<button class="primary" data-c="picked" data-o="${o.id}">Commande récupérée</button>`:`<button class="primary" data-c="delivered" data-o="${o.id}">${o.pay==='cash'?'Livré et encaissé':'Livré'}</button><button data-c="noshow" data-o="${o.id}">Client absent</button>`}</div></div>`).join(''):'<div class="empty">Aucune course prête.<br>Le restaurant doit marquer une commande comme prête.</div>');
+  v.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const o=S.orders.find(x=>x.id===b.dataset.o);o.status=b.dataset.c;
+    if(o.status==='noshow'){S.blocked=true;toast('Signalé. Vous êtes payé quand même.')}else toast(o.status==='delivered'?'Course terminée, +'+da(250):'En route');save();render()});
+  setBar(null);
+}
+
+document.querySelectorAll('.roles button').forEach(b=>b.addEventListener('click',()=>{S.role=b.dataset.role;save();render()}));
+$('#reset').addEventListener('click',()=>{S=fresh();save();render();toast('Démo réinitialisée')});
+render();
+}
+</script>
+</body>
+</html>
